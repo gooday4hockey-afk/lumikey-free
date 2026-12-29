@@ -7,8 +7,18 @@
 <section class="panel intro"><h1>Learn songs, one note at a time.</h1><div class="muted">Load a MIDI file and follow the falling notes on the piano.</div></section>
 <section class="panel"><div class="controls"><label class="file">Choose MIDI <input id="file" type="file" accept=".mid,.midi,audio/midi"></label><button class="btn primary" id="play" disabled>▶ Play</button><button class="btn" id="restart" disabled>↺ Restart</button><label class="range">Speed <input id="speed" type="range" min=".4" max="1.5" step=".1" value="1"><span id="speedval">1×</span></label><select id="hand"><option value="all">Both hands</option><option value="right">Right hand</option><option value="left">Left hand</option></select></div><div class="status" id="status">Choose a .mid file to begin. Imports are free.</div></section>
 <section class="panel"><h3 style="margin:0 0 8px">Practice with a YouTube video</h3><div class="controls"><input id="yturl" class="file" style="flex:1;min-width:180px" type="url" inputmode="url" placeholder="Paste a YouTube link"><button class="btn primary" id="ytload">Load video</button></div><div id="ytwrap" class="hide" style="margin-top:12px;position:relative;padding-top:56.25%;border-radius:12px;overflow:hidden;background:#080910"><iframe id="ytframe" title="YouTube practice video" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="accelerometer;autoplay;clipboard-write;encrypted-media;gyroscope;picture-in-picture;web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div><div class="foot" style="margin-bottom:0">You can play the video while following an imported MIDI. A YouTube link does not automatically create piano notes; import a MIDI file for the falling-note display. The video is embedded from YouTube.</div><div class="status" id="ytstatus" aria-live="polite"></div></section>
+<section class="panel">
+<h3 style="margin:0 0 8px">Create practice from audio</h3>
+<p class="muted small">Upload an audio file to generate a MIDI practice track. Audio is sent to the transcription server you configure below.</p>
+<div class="controls">
+<input id="apiurl" class="file" style="flex:1;min-width:180px" type="url" placeholder="Your free backend URL (Render)">
+<label class="file">Choose audio <input id="audiofile" type="file" accept="audio/*,.mp4,.webm"></label>
+<button class="btn primary" id="transcribe">Create MIDI</button>
+</div>
+<div class="status" id="transcribestatus" aria-live="polite">No subscription or import limit. Backend setup is required once.</div>
+</section>
 <section class="panel"><div class="stage"><canvas id="roll"></canvas><div class="empty" id="empty">Your notes will appear here.<br>Import a MIDI file to start playing.</div></div><div class="piano" id="piano"></div></section>
-<div class="foot">LumiKey Free is an independent browser-based practice tool. It currently supports MIDI files and synthesized note playback. Automatic YouTube-to-notes transcription and live microphone pitch detection are not included yet. MIDI files are processed locally in your browser.</div>
+<div class="foot">LumiKey Free is an independent browser-based practice tool. MIDI files are processed locally. Audio-to-MIDI transcription uses the separately hosted free backend; audio is uploaded to that backend for processing. YouTube playback is for reference only and cannot be transcribed directly from an embedded link.</div>
 </main>
 <script>
 const $=id=>document.getElementById(id), canvas=$('roll'),ctx=canvas.getContext('2d');let notes=[],duration=0,position=0,playing=false,last=0,raf=0,audio=null;
@@ -19,6 +29,24 @@ p=end-len;tick=0;running=0;let cur={i:p};while(cur.i<end){tick+=vlq(b,cur);let s
 function getYouTubeId(raw){try{const u=new URL(raw);if(u.hostname==='youtu.be')return u.pathname.slice(1).split('/')[0];if(u.hostname.endsWith('youtube.com')||u.hostname.endsWith('youtube-nocookie.com')){if(u.pathname==='/watch')return u.searchParams.get('v');if(u.pathname.startsWith('/embed/')||u.pathname.startsWith('/shorts/'))return u.pathname.split('/')[2]}}catch(e){}return null}
 $('ytload').onclick=()=>{const id=getYouTubeId($('yturl').value.trim());if(!id||! /^[A-Za-z0-9_-]{11}$/.test(id)){$('ytstatus').textContent='Please paste a valid YouTube video link.';return}$('ytframe').src='https://www.youtube-nocookie.com/embed/'+id+'?rel=0';$('ytwrap').classList.remove('hide');$('ytstatus').textContent='Video loaded. Press play in the video, then start your MIDI practice.'};
 $('yturl').addEventListener('keydown',e=>{if(e.key==='Enter')$('ytload').click()});
+$('transcribe').onclick=async()=>{
+ const file=$('audiofile').files[0], base=$('apiurl').value.trim().replace(/\/$/,'');
+ if(!file){$('transcribestatus').textContent='Choose an audio file first.';return}
+ if(!base){$('transcribestatus').textContent='Enter your deployed backend URL first. See the setup guide in the project README.';return}
+ $('transcribe').disabled=true;$('transcribestatus').textContent='Transcribing audio… this may take a few minutes on a free server.';
+ try{
+  const form=new FormData();form.append('file',file);
+  const response=await fetch(base+'/transcribe',{method:'POST',body:form});
+  if(!response.ok){let msg='Transcription failed ('+response.status+').';try{const data=await response.json();msg=data.detail||msg}catch(e){}throw new Error(msg)}
+  const blob=await response.blob(), midiBuffer=await blob.arrayBuffer();
+  notes=parseMidi(midiBuffer);if(!notes.length)throw new Error('No notes detected. Try a clearer audio recording.');
+  duration=Math.max(...notes.map(n=>n.end));position=0;played.clear();$('empty').classList.add('hide');$('play').disabled=$('restart').disabled=false;
+  $('status').textContent='Generated from '+file.name+' • '+notes.length+' notes • '+duration.toFixed(1)+' sec';
+  $('transcribestatus').textContent='Done! Your falling-note practice track is ready.';
+  draw();
+ }catch(err){$('transcribestatus').textContent=err.message}
+ finally{$('transcribe').disabled=false}
+};
 $('file').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{notes=parseMidi(await f.arrayBuffer());if(!notes.length)throw Error('No playable notes found in this MIDI.');duration=Math.max(...notes.map(n=>n.end));position=0;$('empty').classList.add('hide');$('play').disabled=$('restart').disabled=false;$('status').textContent=f.name+' • '+notes.length+' notes • '+duration.toFixed(1)+' sec';draw()}catch(err){$('status').textContent=err.message}});
 $('speed').oninput=e=>$('speedval').textContent=Number(e.target.value).toFixed(1)+'×';$('play').onclick=()=>{playing=!playing;$('play').textContent=playing?'Ⅱ Pause':'▶ Play';last=0;if(playing)raf=requestAnimationFrame(loop);else cancelAnimationFrame(raf)};$('restart').onclick=()=>{position=0;playing=false;$('play').textContent='▶ Play';draw()};$('hand').onchange=draw;
 function loop(ts){if(!playing)return;if(last)position+=(ts-last)/1000*Number($('speed').value);last=ts;if(position>=duration){position=duration;playing=false;$('play').textContent='▶ Play'}draw();if(playing)raf=requestAnimationFrame(loop)}
